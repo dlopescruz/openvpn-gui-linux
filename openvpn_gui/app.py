@@ -48,6 +48,8 @@ QLineEdit#mfa { font-size: 24px; font-family: monospace; padding: 10px; }
 #import { background: #2f3d63; color: white; border: none; border-radius: 6px; padding: 9px; }
 """
 
+STALE_AFTER = 12.0  # seconds without bytecount updates -> tunnel/management link is dead
+
 
 def human(n: int) -> str:
     for unit in ("B", "KB", "MB", "GB"):
@@ -153,6 +155,7 @@ class MainWindow(QMainWindow):
         self._auth_dialog: AuthDialog | None = None
         self._ever_connected = False
         self._last_bytecount = time.time()
+        self._resume_reason: str | None = None  # set on resume, consumed by the stale watchdog
         self.tray: QSystemTrayIcon | None = None
 
         # ---- sidebar ----
@@ -397,6 +400,7 @@ class MainWindow(QMainWindow):
         self._clear_traffic()
         self._ever_connected = False
         self._last_bytecount = time.time()
+        self._resume_reason = None
         self._active_profile_id = p.id
         s = self.session = VpnSession(p, self)
         s.state_changed.connect(self._on_state)
@@ -444,6 +448,7 @@ class MainWindow(QMainWindow):
                 self.session.deleteLater()
                 self.session = None
             self._active_profile_id = None
+            self._resume_reason = None
             self._set_busy(False)
             self._clear_traffic()
             self._finish_pending_reconnect()
@@ -485,15 +490,28 @@ class MainWindow(QMainWindow):
         mono, wall = time.monotonic(), time.time()
         drift = (wall - self._wall) - (mono - self._mono)
         self._mono, self._wall = mono, wall
-        if drift > 5:
-            self._queue_restart(i18n.tr("watchdog.resumed", seconds=f"{drift:.0f}"))
+        if drift <= 5 or not self.session or self._pending_reconnect:
+            return
+        reason = i18n.tr("watchdog.resumed", seconds=f"{drift:.0f}")
+        if not self._ever_connected:
+            # Still connecting: there is no session/auth-token to preserve.
+            self._queue_restart(reason)
+            return
+        # Give the existing OpenVPN process a chance to recover by itself. On
+        # servers with auth-gen-token it can reconnect without asking for 2FA.
+        # The stale-tunnel watchdog still restarts it if no counters come back.
+        self._resume_reason = reason
+        self._last_bytecount = time.time()
+        self.log.appendPlainText(i18n.tr("watchdog.resume_detected", reason=reason))
 
     def _check_stale_tunnel(self) -> None:
         """bytecount 2 reports every 2 s even when idle: no reports = dead tunnel/management."""
         if not self.session or not self._ever_connected:
             return
-        if time.time() - self._last_bytecount > 12:
-            self._queue_restart(i18n.tr("watchdog.stale"))
+        if time.time() - self._last_bytecount > STALE_AFTER:
+            reason = self._resume_reason or i18n.tr("watchdog.stale")
+            self._resume_reason = None
+            self._queue_restart(reason)
 
     def _finish_pending_reconnect(self) -> None:
         creds = self._pending_reconnect
@@ -519,6 +537,9 @@ class MainWindow(QMainWindow):
         self.graph.reset()
 
     def _on_traffic(self, rx: int, tx: int) -> None:
+        if self._resume_reason:
+            self.log.appendPlainText(i18n.tr("watchdog.resume_recovered"))
+            self._resume_reason = None
         self._last_bytecount = time.time()
         self._traffic_rx, self._traffic_tx = rx, tx
         self._update_traffic_label()

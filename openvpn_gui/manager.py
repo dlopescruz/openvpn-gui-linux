@@ -51,6 +51,7 @@ class VpnSession(QObject):
         self._pwfile: str | None = None
         self._mgmt_ok = False
         self._mgmt_authed = False
+        self._mgmt_loss_logged = False
         self._auth_failed = False
         self._stopping = False
         self.username = ""
@@ -151,9 +152,11 @@ class VpnSession(QObject):
         sock.connectToHost(QHostAddress(QHostAddress.SpecialAddress.LocalHost), self._port)
 
     def _on_sock_error(self, _err) -> None:
-        sock, self._sock = self._sock, None
-        if sock:
-            sock.deleteLater()
+        sock = self.sender()
+        if sock is None or sock is not self._sock:  # ignore late errors from a replaced socket
+            return
+        self._sock = None
+        sock.deleteLater()
         if self._stopping or not self._running():
             return
         # A suspend/hibernate can drop the loopback TCP connection. _mgmt_ok must
@@ -161,12 +164,17 @@ class VpnSession(QObject):
         # the GUI keeps displaying the last state forever.
         self._mgmt_ok = False
         self._mgmt_authed = False
-        self.log.emit(i18n.tr("manager.mgmt_lost"))
-        self.state_changed.emit("RECONNECTING", "")
+        # Qt can emit several errors for the same failed connection. Report the
+        # loss once per outage; reset this when the management socket comes back.
+        if not self._mgmt_loss_logged:
+            self._mgmt_loss_logged = True
+            self.log.emit(i18n.tr("manager.mgmt_lost"))
+            self.state_changed.emit("RECONNECTING", "")
         QTimer.singleShot(300, self._try_connect)
 
     def _on_connected(self) -> None:
         self._mgmt_ok = True
+        self._mgmt_loss_logged = False
         self._sock.write((self._mgmt_pw + "\n").encode())
 
     def _cmd(self, text: str) -> None:
@@ -174,7 +182,10 @@ class VpnSession(QObject):
             self._sock.write((text + "\n").encode())
 
     def _on_mgmt_data(self) -> None:
-        self._buf += bytes(self._sock.readAll()).decode("utf-8", "replace")
+        sock = self.sender()
+        if sock is None or sock is not self._sock:
+            return
+        self._buf += bytes(sock.readAll()).decode("utf-8", "replace")
         while "\n" in self._buf:
             line, self._buf = self._buf.split("\n", 1)
             self._handle_line(line.rstrip("\r"))
