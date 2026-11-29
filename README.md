@@ -10,10 +10,19 @@ no terminal needed.
 <img width="985" height="733" alt="image" src="https://github.com/user-attachments/assets/6673bf46-9edc-45b6-adb1-9dd10068d547" />
 <img width="1136" height="783" alt="image" src="https://github.com/user-attachments/assets/dde38e82-355c-4cb9-9b35-b3fc173063bd" />
 
+## What's new in v2
+
+- **Recovers after suspend/hibernate**: the GUI detects the clock jump and restarts the connection instead of
+  staying "Connected" with a dead tunnel. It also releases OpenVPN's repeated `management-hold` notifications.
+- **Management link recovery**: if the local management socket drops, the GUI reconnects to it and re-enables
+  state/bytecount updates.
+- **Stale-tunnel watchdog**: if no byte counters arrive for 12 s while connected, the VPN is restarted.
+- **Interface languages**: English, Português (BR) and Español, selectable in the sidebar and remembered between runs.
+- **Import while connected**: new `.ovpn` files can be imported without disconnecting; they are ready for the next connection.
 
 ## Features
 
-- **Import profiles** with a button or by dragging an `.ovpn` file onto the window
+- **Import profiles** with a button or by dragging an `.ovpn` file onto the window (also while connected)
 - **Username and password**, with an optional *Save* checkbox that stores them in the system keyring
   (GNOME Keyring, KWallet or any Secret Service provider) - never in a plain file
 - **MFA support**: the one-time code is requested only when the server asks for it and is never stored
@@ -23,6 +32,7 @@ no terminal needed.
   running; the tray menu offers *Show / hide*, *Disconnect* and *Quit*
 - **Single instance**: launching the app again brings the running window to the front
 - **Runs unprivileged**: only the `openvpn` process is elevated (via polkit's `pkexec`)
+- **Three interface languages**: English, Português (BR) and Español, chosen from the sidebar
 
 Tested on **Nobara Linux 44** (Fedora-based) with a profile that uses a client certificate, username/password
 and an MFA `static-challenge`. The package names for Debian/Ubuntu and openSUSE below come from the distros'
@@ -139,8 +149,9 @@ run the script again. The launcher may take a moment (or a re-login) to appear i
 
 ## Usage
 
-1. **Import a profile.** Click *Import profile (.ovpn)* or drag the file onto the window. The profile is copied
-   to `~/.local/share/openvpn-gui/profiles/` with owner-only permissions, so the original can be deleted.
+1. **Import a profile.** Click *Import profile (.ovpn)* or drag the file onto the window — you can do this even
+   while connected. The profile is copied to `~/.local/share/openvpn-gui/profiles/` with owner-only permissions,
+   so the original can be deleted. The active connection keeps using its original profile.
 2. **Enter your credentials.** Fill in *Username* and *Password*. Tick *Save username and password in the
    system keyring* to keep them; they are only saved after a successful connection.
 3. **Connect.** Click *Connect*. The system shows a polkit prompt asking for administrator authorization.
@@ -153,6 +164,14 @@ run the script again. The launcher may take a moment (or a re-login) to appear i
 7. **Disconnect** with the *Disconnect* button or from the tray menu.
 8. **Remove a profile** (while disconnected): right-click it in the list and choose *Remove profile*. This also
    deletes the saved credentials from the keyring.
+
+### Interface language
+
+Use the **Language** combo at the bottom of the sidebar to switch between **English**, **Português (BR)** and
+**Español**. The choice is saved locally via QSettings (usually
+`~/.config/openvpn-gui/openvpn-gui.conf`) and applied on the next start. Menus, status messages,
+dialogs, tray tooltips and GUI-generated log lines follow the selected language; raw output from OpenVPN and
+server-provided MFA prompts are shown as received.
 
 If the server rejects your username, password or code, the authentication dialog reopens with a warning and
 editable username/password fields, without restarting the connection.
@@ -177,6 +196,7 @@ Project layout:
 | Path | Purpose |
 | --- | --- |
 | `openvpn_gui/app.py` | Main window, authentication dialog, system tray |
+| `openvpn_gui/i18n.py` | Translation tables (EN / PT-BR / ES) and `tr()` helper |
 | `openvpn_gui/manager.py` | Starts OpenVPN and speaks the Management Interface (Qt) |
 | `openvpn_gui/protocol.py` | Pure protocol helpers (no Qt) - unit tested |
 | `openvpn_gui/profiles.py` | Parsing, importing and storing `.ovpn` profiles |
@@ -249,8 +269,8 @@ on KDE) and delete the entries for the `openvpn-gui` service.
 ## Known limitations
 
 - Dynamic challenge/response (`CRV1`) and password-protected private keys are not supported yet
-- No automatic reconnect, and no *Connect* action in the tray menu
-- The interface is English only
+- There is no *Connect* action in the tray menu, and the automatic restart is limited to resume/HOLD/stale-counters
+  detection — it is not a general "keep alive" for every kind of network failure
 - Not yet packaged (`.deb` / `.rpm` / Flatpak)
 
 ## Development
@@ -259,7 +279,8 @@ on KDE) and delete the entries for the `openvpn-gui` service.
 python3 tests/test_core.py     # or: pytest tests/
 ```
 
-The tests cover the profile parser, the Management Interface protocol helpers and the speed calculation.
+The tests cover the profile parser, the Management Interface protocol helpers, the speed calculation and the
+translation tables.
 The Qt parts have no automated tests yet. Contributions and bug reports are welcome - when reporting a
 connection problem, please attach the log from the window and **remove any tokens, IP addresses or
 certificates you do not want to share**.

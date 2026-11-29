@@ -8,6 +8,8 @@ import uuid
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from . import i18n
+
 MAX_SIZE = 1_000_000  # 1 MB - real profiles are only a few KB
 
 
@@ -94,11 +96,11 @@ def load_profiles() -> list[Profile]:
 def import_profile(src: Path) -> Profile:
     """Copy the .ovpn into the app folder (mode 0600: it contains the private key)."""
     if src.stat().st_size > MAX_SIZE:
-        raise ValueError("File too large to be an OpenVPN profile.")
+        raise ValueError(i18n.tr("profile.file_too_large"))
     text = src.read_text(encoding="utf-8", errors="replace")
     info = parse_ovpn(text)
     if info["server"] is None:
-        raise ValueError("No 'remote' directive found - this does not look like an OpenVPN profile.")
+        raise ValueError(i18n.tr("profile.no_remote"))
     profile = Profile(id=uuid.uuid4().hex, name=src.stem, **info)
     fd = os.open(profile.path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as f:

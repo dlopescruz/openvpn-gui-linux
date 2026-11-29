@@ -8,7 +8,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 os.environ["XDG_DATA_HOME"] = tempfile.mkdtemp()
 
-from openvpn_gui import protocol  # noqa: E402
+from openvpn_gui import i18n, protocol  # noqa: E402
 from openvpn_gui.rates import RateTracker, human_rate, nice_ceiling  # noqa: E402
 from openvpn_gui.profiles import import_profile, load_profiles, parse_ovpn, remove_profile  # noqa: E402
 
@@ -110,6 +110,24 @@ def test_formatting():
     assert nice_ceiling(1000) == 1000
     assert nice_ceiling(4800) == 5000
     assert nice_ceiling(7_300_000) == 10_000_000
+
+
+def test_i18n():
+    base = set(i18n.STRINGS["en"])
+    assert base == set(i18n.STRINGS["pt_BR"]) == set(i18n.STRINGS["es"])
+    assert i18n.tr("action.connect") == "Connect"
+    for code in ("STARTING", "CONNECTING", "WAIT", "AUTH", "GET_CONFIG", "ASSIGN_IP",
+                 "ADD_ROUTES", "CONNECTED", "RECONNECTING", "EXITING", "AUTH_FAILED",
+                 "DISCONNECTED"):
+        assert i18n.has(f"state.{code}")
+    i18n.set_language("pt_BR")
+    assert i18n.tr("action.connect") == "Conectar"
+    assert i18n.tr("status.connected_ip", ip="10.8.0.2") == "Conectado — IP 10.8.0.2"
+    i18n.set_language("es")
+    assert i18n.tr("action.connect") == "Conectar"
+    assert i18n.tr("tray.tooltip", status="Conectado") == "OpenVPN GUI — Conectado"
+    assert i18n.set_language("xx") == "en"  # unknown languages fall back safely
+    assert i18n.tr("action.connect") == "Connect"
 
 
 if __name__ == "__main__":

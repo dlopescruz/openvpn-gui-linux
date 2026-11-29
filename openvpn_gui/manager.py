@@ -11,7 +11,7 @@ import time
 from PySide6.QtCore import QObject, QProcess, QTimer, Signal
 from PySide6.QtNetwork import QHostAddress, QTcpSocket
 
-from . import protocol
+from . import i18n, protocol
 from .profiles import Profile
 
 _OPENVPN_PATHS = ("/usr/sbin/openvpn", "/usr/local/sbin/openvpn", "/sbin/openvpn")
@@ -62,7 +62,7 @@ class VpnSession(QObject):
         openvpn, pkexec = _find_openvpn(), shutil.which("pkexec")
         if not openvpn or not pkexec:
             missing = "openvpn" if not openvpn else "pkexec (polkit)"
-            self.state_changed.emit("FAILED", f"{missing} not found. Please install it first.")
+            self.state_changed.emit("FAILED", i18n.tr("manager.not_found", missing=missing))
             return
 
         self._port = _free_port()
@@ -112,7 +112,7 @@ class VpnSession(QObject):
 
     def _on_proc_error(self, err) -> None:
         if err == QProcess.ProcessError.FailedToStart:
-            self.state_changed.emit("FAILED", "Could not start pkexec.")
+            self.state_changed.emit("FAILED", i18n.tr("manager.pkexec_start"))
 
     def _on_finished(self, code: int, _status) -> None:
         proc, self._proc = self._proc, None
@@ -133,11 +133,11 @@ class VpnSession(QObject):
         if self._stopping or code == 0:
             self.state_changed.emit("DISCONNECTED", "")
         elif code == 126:
-            self.state_changed.emit("FAILED", "Authorization cancelled.")
+            self.state_changed.emit("FAILED", i18n.tr("manager.auth_cancelled"))
         elif code == 127:
-            self.state_changed.emit("FAILED", "The system did not authorize running OpenVPN (polkit).")
+            self.state_changed.emit("FAILED", i18n.tr("manager.polkit_denied"))
         else:
-            self.state_changed.emit("FAILED", f"OpenVPN exited with an error (code {code}). Check the log.")
+            self.state_changed.emit("FAILED", i18n.tr("manager.exit_error", code=code))
 
     # ---------- Management Interface ----------
     def _try_connect(self) -> None:
@@ -161,7 +161,7 @@ class VpnSession(QObject):
         # the GUI keeps displaying the last state forever.
         self._mgmt_ok = False
         self._mgmt_authed = False
-        self.log.emit("[gui] Management connection lost; reconnecting…")
+        self.log.emit(i18n.tr("manager.mgmt_lost"))
         self.state_changed.emit("RECONNECTING", "")
         QTimer.singleShot(300, self._try_connect)
 
@@ -213,10 +213,10 @@ class VpnSession(QObject):
         kind = protocol.password_kind(msg)
         if kind == "failed":
             self._auth_failed = True
-            self.log.emit("[gui] The server rejected the authentication.")
+            self.log.emit(i18n.tr("manager.auth_rejected"))
             self.state_changed.emit("AUTH_FAILED", "")
         elif kind == "unsupported":
-            self.log.emit(f"[gui] Request not supported by the app yet: {msg}")
+            self.log.emit(i18n.tr("manager.unsupported", message=msg))
             self.stop()  # e.g. a password-protected private key
         elif kind == "auth":
             challenge, echo = protocol.parse_need_auth(msg)
