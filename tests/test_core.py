@@ -123,8 +123,6 @@ def test_i18n():
     i18n.set_language("pt_BR")
     assert i18n.tr("action.connect") == "Conectar"
     assert i18n.tr("status.connected_ip", ip="10.8.0.2") == "Conectado — IP 10.8.0.2"
-    assert "aguardando o OpenVPN" in i18n.tr(
-        "watchdog.resume_detected", reason=i18n.tr("watchdog.resumed", seconds="42"))
     i18n.set_language("es")
     assert i18n.tr("action.connect") == "Conectar"
     assert i18n.tr("tray.tooltip", status="Conectado") == "OpenVPN GUI — Conectado"

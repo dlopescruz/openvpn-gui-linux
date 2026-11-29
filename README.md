@@ -10,13 +10,14 @@ no terminal needed.
 <img width="985" height="733" alt="image" src="https://github.com/user-attachments/assets/6673bf46-9edc-45b6-adb1-9dd10068d547" />
 <img width="1136" height="783" alt="image" src="https://github.com/user-attachments/assets/dde38e82-355c-4cb9-9b35-b3fc173063bd" />
 
-## What's new in v2.1
+## What's new in v2.1.1
 
-- **Smoother resume**: after suspend/hibernate the GUI no longer kills OpenVPN immediately. It gives the running
-  process up to 12 s to recover by itself (and reuse a server-issued `auth-token`, avoiding a new 2FA prompt when
-  the server supports it). The restart still happens if byte counters do not come back.
+- **Reliable resume again**: after suspend/hibernate the VPN is restarted immediately, so the server asks for the
+  2FA code again. The short grace period tried in v2.1 was removed: OpenVPN can keep emitting `>BYTECOUNT:`
+  updates while its state is still `WAIT`, which made the GUI report a false recovery (orange tray icon, no
+  navigation).
 - **No more management-log flood**: "Management connection lost; reconnecting…" is logged once per outage instead
-  of once per Qt socket error.
+  of once per Qt socket error. Late errors from a socket that was already replaced are ignored.
 
 ## What's new in v2
 
@@ -242,10 +243,10 @@ on Debian/Ubuntu, `wheel` on Fedora), and a polkit authentication agent must be 
 
 **"Authorization cancelled".** The polkit prompt was dismissed. Click *Connect* again.
 
-**2FA is requested again after suspend/hibernate.** TOTP/HOTP codes are single-use and cannot be replayed. The GUI
-now waits briefly for the existing OpenVPN process to recover; that avoids a new prompt only if the server issued
-an `auth-token` (`auth-gen-token`) that is still valid and the process did not have to be restarted. Enable token
-generation on the server and use OpenVPN 2.4.4+ (preferably 2.6+) for this to work.
+**2FA is requested again after suspend/hibernate.** Expected: the GUI restarts OpenVPN after resume to avoid a
+"Connected" state with a dead tunnel, so a fresh authentication is required. TOTP/HOTP codes are single-use and
+cannot be replayed. A server-side `auth-token` (`auth-gen-token`) can avoid prompts during *renegotiation in the
+same process*, but it is lost when this restart creates a new process.
 
 **"Could not save to the keyring".** The keyring is not running or is locked. Unlock it (or install one, see
 *Keyring and system tray*) and connect again with *Save* ticked.
