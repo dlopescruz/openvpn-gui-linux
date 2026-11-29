@@ -1,10 +1,11 @@
 """Main window (PySide6)."""
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 from keyring.errors import KeyringError
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QGuiApplication, QIcon
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QFrame,
@@ -138,6 +139,9 @@ class MainWindow(QMainWindow):
         self._quit_when_done = False
         self._tip_shown = False
         self._status_text = "Disconnected"
+        self._pending_reconnect: tuple[str, str] | None = None
+        self._ever_connected = False
+        self._last_bytecount = time.time()
         self.tray: QSystemTrayIcon | None = None
 
         # ---- sidebar ----
@@ -228,6 +232,14 @@ class MainWindow(QMainWindow):
 
         self._refresh_list()
         self._setup_tray()
+
+        # On Linux time.monotonic() stops during suspend/hibernate while time.time()
+        # keeps advancing. A large drift means the machine just woke up.
+        self._mono, self._wall = time.monotonic(), time.time()
+        self._resume_timer = QTimer(self)
+        self._resume_timer.timeout.connect(self._check_resume)
+        self._resume_timer.timeout.connect(self._check_stale_tunnel)
+        self._resume_timer.start(5_000)
 
     # ---------- profiles ----------
     def _refresh_list(self, select_id: str | None = None) -> None:
@@ -321,6 +333,8 @@ class MainWindow(QMainWindow):
         self.log.clear()
         self.lbl_traffic.clear()
         self.graph.reset()
+        self._ever_connected = False
+        self._last_bytecount = time.time()
         s = self.session = VpnSession(p, self)
         s.state_changed.connect(self._on_state)
         s.log.connect(self.log.appendPlainText)
@@ -349,6 +363,7 @@ class MainWindow(QMainWindow):
         self.lbl_status.setStyleSheet(f"font-weight: 600; color: {color};")
 
         if code == "CONNECTED":
+            self._ever_connected = True
             self._save_credentials()
         elif code in ("DISCONNECTED", "FAILED"):
             if self.session:
@@ -356,6 +371,7 @@ class MainWindow(QMainWindow):
                 self.session = None
             self._set_busy(False)
             self.lbl_traffic.clear()
+            self._finish_pending_reconnect()
             if self._quit_when_done:
                 QApplication.quit()
                 return
@@ -379,8 +395,43 @@ class MainWindow(QMainWindow):
         for w in (self.creds, self.list, self.btn_import):
             w.setEnabled(not busy)
 
+    # ---------- suspend / hibernate / watchdog ----------
+    def _queue_restart(self, reason: str) -> None:
+        s = self.session
+        if not s or self._pending_reconnect:
+            return
+        self.log.appendPlainText(f"[gui] {reason}; restarting the VPN connection.")
+        self._pending_reconnect = (s.username, s.password)
+        s.stop()
+
+    def _check_resume(self) -> None:
+        """CLOCK_MONOTONIC stops during suspend; CLOCK_REALTIME does not."""
+        mono, wall = time.monotonic(), time.time()
+        drift = (wall - self._wall) - (mono - self._mono)
+        self._mono, self._wall = mono, wall
+        if drift > 5:
+            self._queue_restart(f"System resumed after {drift:.0f}s")
+
+    def _check_stale_tunnel(self) -> None:
+        """bytecount 2 reports every 2 s even when idle: no reports = dead tunnel/management."""
+        if not self.session or not self._ever_connected:
+            return
+        if time.time() - self._last_bytecount > 12:
+            self._queue_restart("No updates from OpenVPN (suspend, HOLD or lost management link)")
+
+    def _finish_pending_reconnect(self) -> None:
+        creds = self._pending_reconnect
+        self._pending_reconnect = None
+        if not creds:
+            return
+        self.ed_user.setText(creds[0])
+        self.ed_pass.setText(creds[1])
+        self._last_bytecount = time.time()
+        QTimer.singleShot(500, self._start)
+
     # ---------- traffic ----------
     def _on_traffic(self, rx: int, tx: int) -> None:
+        self._last_bytecount = time.time()
         self.lbl_traffic.setText(f"Total — ↓ {human(rx)}    ↑ {human(tx)}")
         self.graph.add_sample(rx, tx)
         self._refresh_tray_tip()

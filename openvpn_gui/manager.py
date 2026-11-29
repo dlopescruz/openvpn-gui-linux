@@ -6,6 +6,7 @@ import secrets
 import shutil
 import socket
 import tempfile
+import time
 
 from PySide6.QtCore import QObject, QProcess, QTimer, Signal
 from PySide6.QtNetwork import QHostAddress, QTcpSocket
@@ -49,6 +50,7 @@ class VpnSession(QObject):
         self._mgmt_pw = secrets.token_urlsafe(24)
         self._pwfile: str | None = None
         self._mgmt_ok = False
+        self._mgmt_authed = False
         self._auth_failed = False
         self._stopping = False
         self.username = ""
@@ -120,6 +122,7 @@ class VpnSession(QObject):
             self._sock.deleteLater()
             self._sock = None
         self._mgmt_ok = False
+        self._mgmt_authed = False
         if self._pwfile:
             try:
                 os.unlink(self._pwfile)
@@ -138,7 +141,7 @@ class VpnSession(QObject):
 
     # ---------- Management Interface ----------
     def _try_connect(self) -> None:
-        if not self._running() or self._mgmt_ok:
+        if not self._running() or self._sock is not None or self._stopping:
             return
         sock = QTcpSocket(self)
         self._sock = sock
@@ -151,8 +154,16 @@ class VpnSession(QObject):
         sock, self._sock = self._sock, None
         if sock:
             sock.deleteLater()
-        if self._running() and not self._mgmt_ok:   # OpenVPN is still starting (or polkit is asking for the password)
-            QTimer.singleShot(300, self._try_connect)
+        if self._stopping or not self._running():
+            return
+        # A suspend/hibernate can drop the loopback TCP connection. _mgmt_ok must
+        # be cleared, otherwise _try_connect() refuses to open a new socket and
+        # the GUI keeps displaying the last state forever.
+        self._mgmt_ok = False
+        self._mgmt_authed = False
+        self.log.emit("[gui] Management connection lost; reconnecting…")
+        self.state_changed.emit("RECONNECTING", "")
+        QTimer.singleShot(300, self._try_connect)
 
     def _on_connected(self) -> None:
         self._mgmt_ok = True
@@ -172,9 +183,17 @@ class VpnSession(QObject):
         # The "ENTER PASSWORD:" prompt has no trailing newline, so it arrives glued to the reply.
         line = line.removeprefix("ENTER PASSWORD:")
         if line.startswith("SUCCESS: password is correct"):
-            self._cmd("state on")
-            self._cmd("bytecount 2")
-            self._cmd("hold release")
+            self._mgmt_authed = True
+            self._resume_management()
+        elif line.startswith(">HOLD:"):
+            # --management-hold is persistent across OpenVPN restarts (including
+            # the ping-restart that follows suspend/hibernate). If we ignore this
+            # notification, OpenVPN stays parked in HOLD while the GUI keeps
+            # showing the last state (usually "Connected").
+            self.log.emit(line[6:])
+            self.state_changed.emit("RECONNECTING", "")
+            if self._mgmt_authed:
+                self._resume_management()
         elif line.startswith(">STATE:"):
             self.state_changed.emit(*protocol.parse_state(line[7:]))
         elif line.startswith(">BYTECOUNT:"):
@@ -183,6 +202,12 @@ class VpnSession(QObject):
             self._handle_password(line[10:])
         elif line.startswith(">FATAL:"):
             self.log.emit(line[7:])
+
+    def _resume_management(self) -> None:
+        """Re-enable notifications and release a (possibly repeated) management hold."""
+        self._cmd("state on")
+        self._cmd("bytecount 2")
+        self._cmd("hold release")
 
     def _handle_password(self, msg: str) -> None:
         kind = protocol.password_kind(msg)
