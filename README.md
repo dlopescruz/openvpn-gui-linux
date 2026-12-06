@@ -10,6 +10,15 @@ no terminal needed.
 <img width="985" height="733" alt="image" src="https://github.com/user-attachments/assets/6673bf46-9edc-45b6-adb1-9dd10068d547" />
 <img width="1136" height="783" alt="image" src="https://github.com/user-attachments/assets/dde38e82-355c-4cb9-9b35-b3fc173063bd" />
 
+## What's new in v2.2.1
+
+- **The bytecount-based watchdog was removed.** It caused false restarts during large transfers: with DCO
+  enabled, OpenVPN skips `>BYTECOUNT:` whenever `dco_get_peer_stats()` fails, so a healthy tunnel looked
+  "stale" and the GUI killed it. Suspend/hibernate recovery (`>HOLD:` handling plus clock-drift detection) and
+  management-link reconnection are unchanged.
+- **DCO troubleshooting.** OpenVPN 2.7.9 has DCO bugs (crashes fixed in 2.7.10). If transfers still drop,
+  update OpenVPN and/or add `disable-dco` to the profile. See *Troubleshooting*.
+
 ## What's new in v2.2
 
 - **Large/long transfers no longer tear down a healthy tunnel**: the stale-tunnel watchdog now waits 60 s
@@ -36,8 +45,8 @@ no terminal needed.
   staying "Connected" with a dead tunnel. It also releases OpenVPN's repeated `management-hold` notifications.
 - **Management link recovery**: if the local management socket drops, the GUI reconnects to it and re-enables
   state/bytecount updates.
-- **Stale-tunnel watchdog**: as a last resort, if no byte counters arrive for 60 s while the GUI still shows
-  *Connected*, the management link is alive and no prompt is open, the VPN is restarted.
+- **No false restarts on a paused counter**: the GUI no longer tears down a connection just because traffic
+  counters paused (important with DCO/offload); suspend/hibernate recovery and management reconnection remain.
 - **Interface languages**: English, Português (BR) and Español, selectable in the sidebar and remembered between runs.
 - **Import while connected**: new `.ovpn` files can be imported without disconnecting; they are ready for the next connection.
 
@@ -261,13 +270,16 @@ on Debian/Ubuntu, `wheel` on Fedora), and a polkit authentication agent must be 
 cannot be replayed. A server-side `auth-token` (`auth-gen-token`) can avoid prompts during *renegotiation in the
 same process*, but it is lost when this restart creates a new process.
 
-**A large `scp`/`ssh` transfer drops the VPN after a while.** Long transfers (more than about an hour) reach
-OpenVPN's TLS renegotiation (`reneg-sec`, usually 3600 s). v2.2 keeps the credentials cached for
-username/password profiles, so renegotiation is transparent; with 2FA, enable `auth-gen-token` on the server
-(a one-time code cannot be replayed). If the OpenVPN log shows `ping-restart`, `TLS Error` or packet errors
-instead of a `[gui] ... restarting the VPN connection.` line, the cause is the network path, not the GUI:
-check MTU/MSS (`mssfix 1400`, `tun-mtu 1400`), UDP socket buffers (`nstat -az | grep -i Udp`) and prefer
-`proto udp` over `proto tcp`.
+**A large `scp`/`ssh` transfer drops the VPN after a while.** Look at the OpenVPN banner in the log:
+- If it says `[DCO]` / `DCO version:`, the data channel is offloaded to the kernel. OpenVPN 2.7.9 has DCO
+  bugs (crashes when querying status during reconnection were fixed in 2.7.10), and the kernel uses a fixed
+  replay window that can drop heavily reordered packets under load. Update OpenVPN and, if drops persist, add
+  `disable-dco` on its own line in the `.ovpn` (then reconnect) to test.
+- If the drop happens around the hour mark, it is TLS renegotiation (`reneg-sec`, usually 3600 s). v2.2 keeps
+  credentials cached for username/password profiles; with 2FA, enable `auth-gen-token` on the server.
+- If the log shows `ping-restart`, `TLS Error` or packet errors, the network path is the cause: check MTU/MSS
+  (`mssfix 1400`, `tun-mtu 1400`), UDP socket buffers (`nstat -az | grep -i Udp`) and prefer `proto udp`
+  over `proto tcp`.
 
 **"Could not save to the keyring".** The keyring is not running or is locked. Unlock it (or install one, see
 *Keyring and system tray*) and connect again with *Save* ticked.

@@ -107,10 +107,6 @@ class VpnSession(QObject):
         if self._running():
             self._proc.kill()
 
-    def management_connected(self) -> bool:
-        """True while the management TCP channel is open (used by the watchdog)."""
-        return self._mgmt_ok and self._sock is not None
-
     def _running(self) -> bool:
         return self._proc is not None and self._proc.state() != QProcess.ProcessState.NotRunning
 
