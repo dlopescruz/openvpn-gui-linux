@@ -77,8 +77,14 @@ class VpnSession(QObject):
             "--management-query-passwords",  # credentials come from the GUI, not the terminal
             "--management-hold",             # do not connect until 'hold release'
             "--auth-retry", "interact",      # wrong password/MFA -> ask again
-            "--auth-nocache",                # do not cache the password inside OpenVPN
         ]
+        if self._profile.mfa_text:
+            # A static-challenge answer contains a single-use code, so caching it
+            # is pointless: let OpenVPN ask the GUI again on renegotiation.
+            # Without MFA we keep the credentials cached (as the Windows client
+            # does) so a long transfer survives the hourly TLS renegotiation
+            # instead of being interrupted by a new password request.
+            args.append("--auth-nocache")
         proc = QProcess(self)
         proc.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
         proc.readyRead.connect(self._on_output)
@@ -100,6 +106,10 @@ class VpnSession(QObject):
     def _force_kill(self) -> None:
         if self._running():
             self._proc.kill()
+
+    def management_connected(self) -> bool:
+        """True while the management TCP channel is open (used by the watchdog)."""
+        return self._mgmt_ok and self._sock is not None
 
     def _running(self) -> bool:
         return self._proc is not None and self._proc.state() != QProcess.ProcessState.NotRunning

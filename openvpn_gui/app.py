@@ -48,7 +48,11 @@ QLineEdit#mfa { font-size: 24px; font-family: monospace; padding: 10px; }
 #import { background: #2f3d63; color: white; border: none; border-radius: 6px; padding: 9px; }
 """
 
-STALE_AFTER = 12.0  # seconds without bytecount updates -> tunnel/management link is dead
+# Last-resort watchdog. Bytecount arrives every 2 s, but it legitimately pauses
+# during HOLD/renegotiation and can be delayed on a busy machine (large scp,
+# encryption). This must stay well above those pauses: a false positive tears
+# down a healthy tunnel in the middle of a transfer.
+STALE_AFTER = 60.0
 
 
 def human(n: int) -> str:
@@ -154,7 +158,7 @@ class MainWindow(QMainWindow):
         self._active_profile_id: str | None = None
         self._auth_dialog: AuthDialog | None = None
         self._ever_connected = False
-        self._last_bytecount = time.time()
+        self._last_bytecount = time.monotonic()
         self.tray: QSystemTrayIcon | None = None
 
         # ---- sidebar ----
@@ -398,7 +402,7 @@ class MainWindow(QMainWindow):
         self.log.clear()
         self._clear_traffic()
         self._ever_connected = False
-        self._last_bytecount = time.time()
+        self._last_bytecount = time.monotonic()
         self._active_profile_id = p.id
         s = self.session = VpnSession(p, self)
         s.state_changed.connect(self._on_state)
@@ -437,6 +441,9 @@ class MainWindow(QMainWindow):
             self._refresh_tray_tip()
 
     def _on_state(self, code: str, detail: str) -> None:
+        # Any transition (HOLD, renegotiation, reconnect) legitimately pauses
+        # bytecount notifications; restart the watchdog clock.
+        self._last_bytecount = time.monotonic()
         self._set_status(code, detail)
         if code == "CONNECTED":
             self._ever_connected = True
@@ -495,10 +502,21 @@ class MainWindow(QMainWindow):
         self._queue_restart(i18n.tr("watchdog.resumed", seconds=f"{drift:.0f}"))
 
     def _check_stale_tunnel(self) -> None:
-        """bytecount 2 reports every 2 s even when idle: no reports = dead tunnel/management."""
-        if not self.session or not self._ever_connected:
+        """Last-resort watchdog for a connection the GUI still shows as CONNECTED.
+
+        Only act when the management channel is alive, no authentication prompt
+        is open and the state is really CONNECTED. During HOLD/renegotiation or
+        a management reconnect the byte counters legitimately stop, and killing
+        OpenVPN then would interrupt a transfer that is about to recover.
+        """
+        s = self.session
+        if not s or not self._ever_connected or self._pending_reconnect:
             return
-        if time.time() - self._last_bytecount > STALE_AFTER:
+        if self._auth_dialog is not None or not s.management_connected():
+            return
+        if self._status_code != "CONNECTED":
+            return
+        if time.monotonic() - self._last_bytecount > STALE_AFTER:
             self._queue_restart(i18n.tr("watchdog.stale"))
 
     def _finish_pending_reconnect(self) -> None:
@@ -508,7 +526,7 @@ class MainWindow(QMainWindow):
             return
         self.ed_user.setText(creds[0])
         self.ed_pass.setText(creds[1])
-        self._last_bytecount = time.time()
+        self._last_bytecount = time.monotonic()
         QTimer.singleShot(500, self._start)
 
     # ---------- traffic ----------
@@ -525,7 +543,7 @@ class MainWindow(QMainWindow):
         self.graph.reset()
 
     def _on_traffic(self, rx: int, tx: int) -> None:
-        self._last_bytecount = time.time()
+        self._last_bytecount = time.monotonic()
         self._traffic_rx, self._traffic_tx = rx, tx
         self._update_traffic_label()
         self.graph.add_sample(rx, tx)

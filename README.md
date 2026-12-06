@@ -10,6 +10,17 @@ no terminal needed.
 <img width="985" height="733" alt="image" src="https://github.com/user-attachments/assets/6673bf46-9edc-45b6-adb1-9dd10068d547" />
 <img width="1136" height="783" alt="image" src="https://github.com/user-attachments/assets/dde38e82-355c-4cb9-9b35-b3fc173063bd" />
 
+## What's new in v2.2
+
+- **Large/long transfers no longer tear down a healthy tunnel**: the stale-tunnel watchdog now waits 60 s
+  (instead of 12 s), only acts while the GUI still shows `CONNECTED`, the management channel is alive and no
+  authentication prompt is open, and it uses a monotonic clock. A busy machine or a TLS renegotiation can no
+  longer be mistaken for a dead tunnel and kill a transfer in progress.
+- **Credential caching matches the Windows client**: `--auth-nocache` is now added only for profiles that use a
+  `static-challenge` (MFA). For plain username/password profiles OpenVPN keeps the credentials in memory, so
+  the hourly TLS renegotiation does not interrupt a long transfer with a new password request. (A server-side
+  `auth-token`/`auth-gen-token` remains the way to avoid re-prompts when MFA is used.)
+
 ## What's new in v2.1.1
 
 - **Reliable resume again**: after suspend/hibernate the VPN is restarted immediately, so the server asks for the
@@ -25,7 +36,8 @@ no terminal needed.
   staying "Connected" with a dead tunnel. It also releases OpenVPN's repeated `management-hold` notifications.
 - **Management link recovery**: if the local management socket drops, the GUI reconnects to it and re-enables
   state/bytecount updates.
-- **Stale-tunnel watchdog**: if no byte counters arrive for 12 s while connected, the VPN is restarted.
+- **Stale-tunnel watchdog**: as a last resort, if no byte counters arrive for 60 s while the GUI still shows
+  *Connected*, the management link is alive and no prompt is open, the VPN is restarted.
 - **Interface languages**: English, Português (BR) and Español, selectable in the sidebar and remembered between runs.
 - **Import while connected**: new `.ovpn` files can be imported without disconnecting; they are ready for the next connection.
 
@@ -192,7 +204,8 @@ GUI (your user)  <--- TCP 127.0.0.1:random port + random password --->  openvpn 
 ```
 
 1. The GUI starts: `pkexec openvpn --config <profile> --management 127.0.0.1 <port> <passwordfile>
-   --management-query-passwords --management-hold --auth-retry interact --auth-nocache`
+   --management-query-passwords --management-hold --auth-retry interact` (plus `--auth-nocache` only when the
+   profile uses a `static-challenge`).
 2. It connects to OpenVPN's [Management Interface](https://openvpn.net/community-resources/management-interface/)
    on a random local port, protected by a random password stored in a `0600` temporary file.
 3. When the server asks for credentials, the GUI answers with `username` / `password` commands
@@ -247,6 +260,14 @@ on Debian/Ubuntu, `wheel` on Fedora), and a polkit authentication agent must be 
 "Connected" state with a dead tunnel, so a fresh authentication is required. TOTP/HOTP codes are single-use and
 cannot be replayed. A server-side `auth-token` (`auth-gen-token`) can avoid prompts during *renegotiation in the
 same process*, but it is lost when this restart creates a new process.
+
+**A large `scp`/`ssh` transfer drops the VPN after a while.** Long transfers (more than about an hour) reach
+OpenVPN's TLS renegotiation (`reneg-sec`, usually 3600 s). v2.2 keeps the credentials cached for
+username/password profiles, so renegotiation is transparent; with 2FA, enable `auth-gen-token` on the server
+(a one-time code cannot be replayed). If the OpenVPN log shows `ping-restart`, `TLS Error` or packet errors
+instead of a `[gui] ... restarting the VPN connection.` line, the cause is the network path, not the GUI:
+check MTU/MSS (`mssfix 1400`, `tun-mtu 1400`), UDP socket buffers (`nstat -az | grep -i Udp`) and prefer
+`proto udp` over `proto tcp`.
 
 **"Could not save to the keyring".** The keyring is not running or is locked. Unlock it (or install one, see
 *Keyring and system tray*) and connect again with *Save* ticked.
